@@ -1,0 +1,46 @@
+name: AttoXP Rust tests and .atto source admission
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  rust-policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # pinned v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact checked-out Git SHA
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # pinned
+        with:
+          toolchain: stable
+      - name: Rust guard unit and mutation tests (no Python)
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustc --edition=2021 -D warnings --test tools/testing_language_guard.rs -o "$RUNNER_TEMP/attoxp_guard_tests"
+          "$RUNNER_TEMP/attoxp_guard_tests"
+      - name: Audit tracked test scripts for Python tooling
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustc --edition=2021 -D warnings tools/testing_language_guard.rs -o "$RUNNER_TEMP/attoxp_guard"
+          "$RUNNER_TEMP/attoxp_guard" --all
+      - name: Rust AttoLang source malformed-input tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustc --edition=2021 -D warnings --test tools/atto_source_admission.rs -o "$RUNNER_TEMP/attoxp_atto_tests"
+          "$RUNNER_TEMP/attoxp_atto_tests"
+      - name: Admit every tracked .atto source (source hygiene only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustc --edition=2021 -D warnings tools/atto_source_admission.rs -o "$RUNNER_TEMP/attoxp_atto_guard"
+          "$RUNNER_TEMP/attoxp_atto_guard" --all
