@@ -119,7 +119,7 @@ jobs:
           for name in live permitted actor_matches generation_matches revision_matches; do
             test "$(grep -oF "flag($name)" "$src" | wc -l)" -eq 1
             sed "s/flag($name)/1/" "$src" > "$tmp/$name.atto"
-            out="$PWD/artifacts/attoxp-delivery-mutant-$name"
+            out="artifacts/attoxp-delivery-mutant-$name"
             test ! -e "$out"
             bash scripts/publish-linux.sh "$tmp/$name.atto" "$out"
             app="$out/linux-x64/oreslang-app"
