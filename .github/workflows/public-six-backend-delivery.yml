@@ -166,8 +166,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      SOURCE_COMMIT: b525a0a18608f3b273e63be38fc1f5647060f818
-      SOURCE_TREE: 3ef396a6b74f9c4b835f729ce3067bf5c0a557ca
+      SOURCE_COMMIT: 598338eff557d46fdbe7e76282523fba564ce427
+      SOURCE_TREE: b52b7ade6d7bdbf837bf805abdd4942583885964
     steps:
       - name: Fetch exact public source, no credentials
         shell: bash
