@@ -1,0 +1,64 @@
+name: Public Rust-authored Wasm delivery replay
+on:
+  pull_request:
+    paths: ['.github/workflows/public-rust-wasm-delivery.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  rust-wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Fetch exact public Rust compiler tree
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          dir="$RUNNER_TEMP/public-compiler"
+          git init "$dir"
+          git -C "$dir" -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.rs.git cdd807a24890abe4bc64728f5bcd9232d4126550
+          git -C "$dir" checkout --detach FETCH_HEAD
+          cd "$dir"
+          test "$(git rev-parse HEAD)" = cdd807a24890abe4bc64728f5bcd9232d4126550
+          test "$(git rev-parse 'HEAD^{tree}')" = 6fa2aeb4aaaddbc0315536b5b3b9a10595e3b064
+          test "$(git hash-object --no-filters contracts/attoxp-delivery-v1/admission.atto)" = bc8464391d7019722a81f5de32646a8b40d7e7b9
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - name: Build actual Rust-authored compiler
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/public-compiler"
+          cargo build --locked --bin attoc
+          sha256sum target/debug/attoc
+      - name: Execute unchanged guest and five compiled controls using Rust Wasm emitter
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/public-compiler"
+          compiler="$PWD/target/debug/attoc"
+          src="$PWD/contracts/attoxp-delivery-v1/admission.atto"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          run_guest() {
+            rm -f "$tmp/guest.wasm"
+            "$compiler" "$1" -o "$tmp/guest.wasm"
+            test -s "$tmp/guest.wasm"
+            node --input-type=module - "$tmp/guest.wasm" "$2" <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          const bytes=readFileSync(process.argv[2]);
+          assert.ok(WebAssembly.validate(bytes));
+          const module=new WebAssembly.Module(bytes);
+          assert.deepEqual(WebAssembly.Module.imports(module),[]);
+          const instance=new WebAssembly.Instance(module,{});
+          assert.equal(instance.exports.main(),BigInt(process.argv[3]));
+          assert.equal(instance.exports.panic_code.value,0);
+          JS
+          }
+          run_guest "$src" 42
+          for name in live permitted actor_matches generation_matches revision_matches; do
+            test "$(grep -oF "flag($name)" "$src" | wc -l)" -eq 1
+            sed "s/flag($name)/1/" "$src" > "$tmp/$name.atto"
+            run_guest "$tmp/$name.atto" 1
+            echo "RUST_WASM_NEGATIVE_CONTROL_PASS $name"
+          done
+          echo 'ATTOXP_DELIVERY_RUST_WASM_PASS cases=42 mutants=5'
+          git diff --exit-code HEAD
