@@ -50,6 +50,22 @@ jobs:
             test "$code" -eq 42
             echo "ATTOXP_DELIVERY_LLVM_PASS opt=$opt cases=42"
           done
+          src="$PWD/contracts/attoxp-delivery-v1/admission.atto"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          for name in live permitted actor_matches generation_matches revision_matches; do
+            test "$(grep -oF "flag($name)" "$src" | wc -l)" -eq 1
+            sed "s/flag($name)/1/" "$src" > "$tmp/$name.atto"
+            build/oreslang-llvmc "$tmp/$name.atto" > "$tmp/$name.ll"
+            test -s "$tmp/$name.ll"
+            for opt in O0 O2; do
+              clang "-$opt" -Werror -Wno-override-module -x ir "$tmp/$name.ll" -o "$tmp/$name-$opt"
+              code=0
+              timeout 10 "$tmp/$name-$opt" || code=$?
+              test "$code" -eq 1
+              echo "ATTOXP_DELIVERY_LLVM_MUTANT_PASS guard=$name opt=$opt"
+            done
+          done
       - name: Recheck immutable source identity
         shell: bash
         run: |
@@ -97,6 +113,23 @@ jobs:
           cmp "$RUNNER_TEMP/expected" "$RUNNER_TEMP/admission.stdout"
           test ! -s "$RUNNER_TEMP/admission.stderr"
           echo 'ATTOXP_DELIVERY_NET_NATIVE_AOT_PASS cases=42'
+          src="$PWD/contracts/attoxp-delivery-v1/admission.atto"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          for name in live permitted actor_matches generation_matches revision_matches; do
+            test "$(grep -oF "flag($name)" "$src" | wc -l)" -eq 1
+            sed "s/flag($name)/1/" "$src" > "$tmp/$name.atto"
+            out="$PWD/artifacts/attoxp-delivery-mutant-$name"
+            test ! -e "$out"
+            bash scripts/publish-linux.sh "$tmp/$name.atto" "$out"
+            app="$out/linux-x64/oreslang-app"
+            test -x "$app"
+            timeout 10 "$app" > "$tmp/$name.stdout" 2> "$tmp/$name.stderr"
+            printf '1\n' > "$tmp/expected"
+            cmp "$tmp/expected" "$tmp/$name.stdout"
+            test ! -s "$tmp/$name.stderr"
+            echo "ATTOXP_DELIVERY_NET_NATIVE_AOT_MUTANT_PASS guard=$name"
+          done
       - name: Recheck immutable source identity
         shell: bash
         run: |
