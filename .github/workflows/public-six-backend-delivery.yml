@@ -1,0 +1,329 @@
+name: Public Atto six-backend delivery replay
+on:
+  pull_request:
+    paths: ['.github/workflows/public-six-backend-delivery.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  llvm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SOURCE_COMMIT: a935e59590cb10fe24c4998db7b5a63a61d40d9a
+      SOURCE_TREE: b37601f0ba84ec06ebbce0af96c2f520880aa5a7
+    steps:
+      - name: Fetch exact public source, no credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          dir="$RUNNER_TEMP/public-compiler"
+          git init "$dir"
+          git -C "$dir" -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.llvm.git "$SOURCE_COMMIT"
+          git -C "$dir" checkout --detach FETCH_HEAD
+          cd "$dir"
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test "$(git hash-object --no-filters contracts/attoxp-delivery-v1/admission.atto)" = bc8464391d7019722a81f5de32646a8b40d7e7b9
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          git diff --exit-code HEAD
+      - name: Build production LLVM compiler
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/public-compiler"
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake clang llvm-dev
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          cmake --build build --parallel 2 --target oreslang-llvmc
+          sha256sum build/oreslang-llvmc
+      - name: Compile and execute shared Atto source at O0 and O2
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/public-compiler"
+          build/oreslang-llvmc contracts/attoxp-delivery-v1/admission.atto > "$RUNNER_TEMP/admission.ll"
+          test -s "$RUNNER_TEMP/admission.ll"
+          for opt in O0 O2; do
+            clang "-$opt" -Werror -Wno-override-module -x ir "$RUNNER_TEMP/admission.ll" -o "$RUNNER_TEMP/admission-$opt"
+            code=0
+            timeout 10 "$RUNNER_TEMP/admission-$opt" || code=$?
+            test "$code" -eq 42
+            echo "ATTOXP_DELIVERY_LLVM_PASS opt=$opt cases=42"
+          done
+      - name: Recheck immutable source identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/public-compiler"
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          git diff --exit-code HEAD
+  rs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SOURCE_COMMIT: cdd807a24890abe4bc64728f5bcd9232d4126550
+      SOURCE_TREE: 6fa2aeb4aaaddbc0315536b5b3b9a10595e3b064
+    steps:
+      - name: Fetch exact public source, no credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          dir="$RUNNER_TEMP/public-compiler"
+          git init "$dir"
+          git -C "$dir" -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.rs.git "$SOURCE_COMMIT"
+          git -C "$dir" checkout --detach FETCH_HEAD
+          cd "$dir"
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test "$(git hash-object --no-filters contracts/attoxp-delivery-v1/admission.atto)" = bc8464391d7019722a81f5de32646a8b40d7e7b9
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          git diff --exit-code HEAD
+      - name: Compile and execute actual Atto source and five negative controls
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/public-compiler"
+          src="$PWD/contracts/attoxp-delivery-v1/admission.atto"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          cargo build --locked --manifest-path native/Cargo.toml --bin oresc
+          compiler="$PWD/native/target/debug/oresc"
+          run_guest() {
+            "$compiler" "$1" "$tmp/guest.o"
+            cc "$tmp/guest.o" -o "$tmp/guest"
+            code=0
+            timeout 10 "$tmp/guest" || code=$?
+            test "$code" -eq "$2"
+          }
+          sha256sum "$compiler"
+          run_guest "$src" 42
+          for name in live permitted actor_matches generation_matches revision_matches; do
+            needle="flag($name)"
+            test "$(grep -oF "$needle" "$src" | wc -l)" -eq 1
+            sed "s/flag($name)/1/" "$src" > "$tmp/mutant.atto"
+            run_guest "$tmp/mutant.atto" 1
+            echo "NEGATIVE_CONTROL_PASS $name"
+          done
+          test "$(git hash-object --no-filters "$src")" = bc8464391d7019722a81f5de32646a8b40d7e7b9
+          echo "ATTOXP_DELIVERY_RS_PASS cases=42 mutants=5"
+      - name: Recheck immutable source identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/public-compiler"
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          git diff --exit-code HEAD
+  net:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SOURCE_COMMIT: c143f986463be76c629f53ee3fc71ff236f4ab09
+      SOURCE_TREE: 214e8e71ab8f8705f3a074f7a1fbbe46a76cfb7c
+    steps:
+      - name: Fetch exact public source, no credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          dir="$RUNNER_TEMP/public-compiler"
+          git init "$dir"
+          git -C "$dir" -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.net.git "$SOURCE_COMMIT"
+          git -C "$dir" checkout --detach FETCH_HEAD
+          cd "$dir"
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test "$(git hash-object --no-filters contracts/attoxp-delivery-v1/admission.atto)" = bc8464391d7019722a81f5de32646a8b40d7e7b9
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          git diff --exit-code HEAD
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.x'
+      - name: Compile and execute full Native AOT guest
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/public-compiler"
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev binutils jq
+          bash scripts/publish-linux.sh contracts/attoxp-delivery-v1/admission.atto artifacts/attoxp-delivery
+          app=artifacts/attoxp-delivery/linux-x64/oreslang-app
+          test -x "$app"
+          timeout 10 "$app" > "$RUNNER_TEMP/admission.stdout" 2> "$RUNNER_TEMP/admission.stderr"
+          printf '42\n' > "$RUNNER_TEMP/expected"
+          cmp "$RUNNER_TEMP/expected" "$RUNNER_TEMP/admission.stdout"
+          test ! -s "$RUNNER_TEMP/admission.stderr"
+          echo 'ATTOXP_DELIVERY_NET_NATIVE_AOT_PASS cases=42'
+      - name: Recheck immutable source identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/public-compiler"
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          git diff --exit-code HEAD
+  java:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SOURCE_COMMIT: b525a0a18608f3b273e63be38fc1f5647060f818
+      SOURCE_TREE: 3ef396a6b74f9c4b835f729ce3067bf5c0a557ca
+    steps:
+      - name: Fetch exact public source, no credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          dir="$RUNNER_TEMP/public-compiler"
+          git init "$dir"
+          git -C "$dir" -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.java.git "$SOURCE_COMMIT"
+          git -C "$dir" checkout --detach FETCH_HEAD
+          cd "$dir"
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test "$(git hash-object --no-filters contracts/attoxp-delivery-v1/admission.atto)" = bc8464391d7019722a81f5de32646a8b40d7e7b9
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          git diff --exit-code HEAD
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Execute linked JVM guest and five weakened guard guests
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/public-compiler"
+          mvn -B -ntp -Dores.runtime.carriers=native -Dtest=AttoXPDeliveryGuestTest -DfailIfNoTests=true test
+          report=target/surefire-reports/TEST-dev.oreslang.AttoXPDeliveryGuestTest.xml
+          test -s "$report"
+          grep -F 'name="exactScalarDeliveryAndMutants"' "$report"
+          grep -F 'tests="1"' "$report"
+          grep -F 'skipped="0"' "$report"
+          grep -F 'failures="0"' "$report"
+          grep -F 'errors="0"' "$report"
+          echo 'ATTOXP_DELIVERY_JVM_PASS cases=42 mutants=5'
+      - name: Recheck immutable source identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/public-compiler"
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          git diff --exit-code HEAD
+  forge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SOURCE_COMMIT: 9122a029e3a1868dde2ac3966d98327ebd2911f5
+      SOURCE_TREE: 5697b2a249114d9537bf10cfeff9214ce707440e
+    steps:
+      - name: Fetch exact public source, no credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          dir="$RUNNER_TEMP/public-compiler"
+          git init "$dir"
+          git -C "$dir" -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.forge.git "$SOURCE_COMMIT"
+          git -C "$dir" checkout --detach FETCH_HEAD
+          cd "$dir"
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test "$(git hash-object --no-filters contracts/attoxp-delivery-v1/admission.atto)" = bc8464391d7019722a81f5de32646a8b40d7e7b9
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          git diff --exit-code HEAD
+      - name: Build official Forge compiler and execute native guest controls
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/public-compiler"
+          cmake -S . -B build-delivery -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-delivery --target oresforge -j2
+          compiler="$PWD/build-delivery/oresforge"
+          sha256sum "$compiler"
+          src="$PWD/contracts/attoxp-delivery-v1/admission.atto"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          cat > "$tmp/driver.cpp" <<'CPP'
+          #include <cstdint>
+          #include <iostream>
+          extern "C" std::int64_t oresforge_entry();
+          int main(){std::cout << oresforge_entry() << '\n';}
+          CPP
+          run_guest() {
+            "$compiler" emit-call-asm x86_64 "$1" > "$tmp/guest.s"
+            test -s "$tmp/guest.s"
+            c++ -Wall -Wextra -Werror -x assembler "$tmp/guest.s" -x c++ "$tmp/driver.cpp" -o "$tmp/guest"
+            timeout 10 "$tmp/guest" > "$tmp/observed"
+            printf '%s\n' "$2" > "$tmp/expected"
+            cmp "$tmp/expected" "$tmp/observed"
+          }
+          run_guest "$src" 42
+          for name in live permitted actor_matches generation_matches revision_matches; do
+            test "$(grep -oF "flag($name)" "$src" | wc -l)" -eq 1
+            sed "s/flag($name)/1/" "$src" > "$tmp/mutant.atto"
+            run_guest "$tmp/mutant.atto" 1
+          done
+          echo 'ATTOXP_DELIVERY_FORGE_PASS cases=42 mutants=5'
+      - name: Recheck immutable source identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/public-compiler"
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          git diff --exit-code HEAD
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SOURCE_COMMIT: 60c28cf7b944829fb61bc8c3588d313b86a6e060
+      SOURCE_TREE: 34bcb82e2b4f4c8480f4540011593edbae1c3ece
+    steps:
+      - name: Fetch exact public source, no credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          dir="$RUNNER_TEMP/public-compiler"
+          git init "$dir"
+          git -C "$dir" -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.wasm.git "$SOURCE_COMMIT"
+          git -C "$dir" checkout --detach FETCH_HEAD
+          cd "$dir"
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test "$(git hash-object --no-filters contracts/attoxp-delivery-v1/admission.atto)" = bc8464391d7019722a81f5de32646a8b40d7e7b9
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          git diff --exit-code HEAD
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - name: Build reviewed public LLVM source without credentials
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/public-compiler"
+          export GIT_TERMINAL_PROMPT=0
+          git init "$RUNNER_TEMP/llvm"
+          git -C "$RUNNER_TEMP/llvm" -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.llvm.git 05a09fc1f66b26ce890e14dd85369ed4e289c989
+          git -C "$RUNNER_TEMP/llvm" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/llvm" rev-parse HEAD)" = 05a09fc1f66b26ce890e14dd85369ed4e289c989
+          test "$(git -C "$RUNNER_TEMP/llvm" rev-parse 'HEAD^{tree}')" = ac9083bd212aa2e000d0715c4dab6b80a5f4b22b
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang llvm-dev lld cmake ninja-build
+          cmake -G Ninja -S "$RUNNER_TEMP/llvm" -B "$RUNNER_TEMP/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DLLVM_DIR="$(llvm-config --cmakedir)"
+          cmake --build "$RUNNER_TEMP/build" --target oreslang-llvmc --parallel 2
+      - name: Execute real Wasm guest and five compiled controls
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/public-compiler"
+          export ORESLANG_LLVM_COMPILER="$RUNNER_TEMP/build/oreslang-llvmc"
+          export ORESLANG_LLVM_COMPILER_SHA256="$(sha256sum "$ORESLANG_LLVM_COMPILER" | cut -d' ' -f1)"
+          node --test tests/attoxp-delivery-v1.test.mjs | tee "$RUNNER_TEMP/delivery.tap"
+          grep -F 'ATTOXP_DELIVERY_WASM_PASS cases=42 mutants=5' "$RUNNER_TEMP/delivery.tap"
+          grep -Fx '# pass 1' "$RUNNER_TEMP/delivery.tap"
+      - name: Recheck immutable source identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/public-compiler"
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          git diff --exit-code HEAD
