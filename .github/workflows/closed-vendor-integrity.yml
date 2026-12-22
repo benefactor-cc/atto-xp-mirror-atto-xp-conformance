@@ -39,7 +39,7 @@ jobs:
           mkdir -p .build
           rustc --edition=2021 -D warnings --test ci/verify_closed_vendor.rs -o .build/closed_vendor_tests
           ./.build/closed_vendor_tests 2>&1 | tee .closed-vendor-tests.log
-          grep -Fx 'ATTOXP_CLOSED_VENDOR_SOURCE_POLICY_TESTS=PASS' .closed-vendor-tests.log
+          grep -Fx 'test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out' .closed-vendor-tests.log
       - name: Mutate source guard and demonstrate unlisted C file would bypass it
         shell: bash
         run: |
