@@ -22,45 +22,43 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           printf 'head=%s\ntree=%s\nrun_id=%s\nattempt=%s\n' \
             "$(git rev-parse HEAD)" "$(git rev-parse HEAD^{tree})" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
-          python3 --version
+          rustc --version
       - name: Validate actual vendored source closure and hashes
         shell: bash
         run: |
           set -euo pipefail
-          python3 ci/verify_closed_vendor.py vendor/attoxp | tee .closed-vendor.log
+          rustc --edition=2021 -D warnings ci/verify_closed_vendor.rs -o .build/verify_closed_vendor
+          ./.build/verify_closed_vendor vendor/attoxp | tee .closed-vendor.log
           grep -Fx 'ATTOXP_VENDOR_CLOSURE_HOST_ONLY=PASS files=19 repos=4' .closed-vendor.log
           (cd vendor/attoxp && sha256sum -c SHA256SUMS)
       - name: Run hostile vendor closure policy tests on real snapshot copies
         shell: bash
         run: |
           set -euo pipefail
-          python3 tests/test_closed_vendor_policy.py 2>&1 | tee .closed-vendor-tests.log
+          rustc --edition=2021 -D warnings --test ci/verify_closed_vendor.rs -o .build/closed_vendor_tests
+          ./.build/closed_vendor_tests 2>&1 | tee .closed-vendor-tests.log
           grep -Fx 'ATTOXP_CLOSED_VENDOR_SOURCE_POLICY_TESTS=PASS' .closed-vendor-tests.log
       - name: Mutate source guard and demonstrate unlisted C file would bypass it
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p .build/mutated
-          cp ci/verify_closed_vendor.py .build/mutated/check.py
-          python3 - <<'PY'
-          from pathlib import Path
-          f=Path(".build/mutated/check.py")
-          source=f.read_text()
-          guard="if actual != listed:"
-          assert source.count(guard)==1, "source mutation anchor missing"
-          f.write_text(source.replace(guard, "if False:"))
-          PY
+          cp ci/verify_closed_vendor.rs .build/mutated/check.rs
+          test "$(grep -c 'if actual != listed {' .build/mutated/check.rs)" = 1
+          sed -i 's/if actual != listed {/if false {/' .build/mutated/check.rs
+          rustc --edition=2021 -D warnings ci/verify_closed_vendor.rs -o .build/verify_closed_vendor
+          rustc --edition=2021 -D warnings .build/mutated/check.rs -o .build/mutated/check
           cp -a vendor/attoxp .build/mutated/vendor
           printf '%s\n' 'int injected(void){return 1;}' \
             > .build/mutated/vendor/atto-xp-abi/native/unreviewed-extra.c
-          if python3 ci/verify_closed_vendor.py .build/mutated/vendor \
+          if ./.build/verify_closed_vendor .build/mutated/vendor \
               > .build/mutated/genuine-denial.log 2>&1; then
             echo 'Real production policy incorrectly admitted unlisted C source'
             exit 1
           fi
           grep -F 'unlisted or missing vendored source' \
             .build/mutated/genuine-denial.log
-          python3 .build/mutated/check.py .build/mutated/vendor \
+          ./.build/mutated/check .build/mutated/vendor \
             | tee .build/mutated/mutant-output.log
           grep -Fx 'ATTOXP_VENDOR_CLOSURE_HOST_ONLY=PASS files=19 repos=4' \
             .build/mutated/mutant-output.log
