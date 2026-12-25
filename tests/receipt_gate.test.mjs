@@ -109,3 +109,13 @@ test('higher stages cannot disguise host reference bytes as guest/device artifac
   invalid(r=>r.artifact.kind='simulator-session','physical-device');
   invalid(r=>r.artifact.kind='native-library','physical-device');
 });
+
+test('non-enumerable receipt fields and steps are rejected',()=>{
+  const receipt=valid();
+  Object.defineProperty(receipt,'claims',{value:receipt.claims,enumerable:false});
+  assert.equal(assessReceipt(receipt).classification,'INVALID');
+  const stepReceipt=valid();
+  Object.defineProperty(stepReceipt.execution.steps,0,{
+    value:'checkout',enumerable:false,writable:true,configurable:true});
+  assert.equal(assessReceipt(stepReceipt).classification,'INVALID');
+});

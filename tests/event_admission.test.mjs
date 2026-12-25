@@ -57,3 +57,13 @@ test('data-only admission rejects proxies without invoking traps',()=>{
   assert.equal(admitQueuedEvent(scene(),new Proxy(event(),trap)),'INVALID');
   assert.equal(invoked,0);
 });
+
+test('hidden event or scene fields are rejected',()=>{
+  const scene={app:1,scene:2,owner:3,generation:4,revision:5,alive:true,committing:false};
+  const event={app:1,scene:2,owner:3,generation:4,revision:5,uiThread:true,actorCapability:true};
+  Object.defineProperty(scene,'app',{value:1,enumerable:false});
+  assert.equal(admitQueuedEvent(scene,event),'INVALID');
+  const scene2={app:1,scene:2,owner:3,generation:4,revision:5,alive:true,committing:false};
+  Object.defineProperty(event,'actorCapability',{value:true,enumerable:false});
+  assert.equal(admitQueuedEvent(scene2,event),'INVALID');
+});

@@ -32,3 +32,46 @@ test('exact 42 bytes and truncated/oversized wire must reject',()=>{
    assert.throws(()=>evaluateCounterWire(bytes),/wire shape/);
  }
 });
+
+test('wire oracle rejects proxy, accessor, subclass and extended containers',()=>{
+  let traps=0;
+  const trap={get(){traps++;throw Error('get trap');},
+    getPrototypeOf(){traps++;throw Error('prototype trap');},
+    ownKeys(){traps++;throw Error('ownKeys trap');}};
+  assert.throws(()=>evaluateCounterWire(new Proxy(encodeDeclaredOps([[1,1]]),trap)),
+    /wire shape/);
+  assert.throws(()=>evaluateCounterWire([1,0,0,0,0]),/wire shape/);
+  class Bytes extends Uint8Array {}
+  assert.throws(()=>evaluateCounterWire(new Bytes(encodeDeclaredOps([[1,1]]))),
+    /wire shape/);
+  let called=0;const shadow=encodeDeclaredOps([[1,1]]);
+  Object.defineProperty(shadow,'byteLength',{enumerable:false,configurable:true,
+    get(){called++;return 5;}});
+  assert.throws(()=>evaluateCounterWire(shadow),/wire shape/);
+  assert.equal(called,0);
+  assert.equal(traps,0);
+  assert.throws(()=>encodeDeclaredOps(new Proxy([[1,1]],trap)),/ops quota/);
+  assert.throws(()=>encodeDeclaredOps([new Proxy([1,1],trap)]),
+    /invalid declared op/);
+  const accessor=[[1,1]];
+  Object.defineProperty(accessor[0],0,{enumerable:true,configurable:true,
+    get(){called++;return 1;}});
+  assert.throws(()=>encodeDeclaredOps(accessor),/invalid declared op/);
+  assert.equal(called,0);
+  const extended=[[1,1]];extended[0].extra=true;
+  assert.throws(()=>encodeDeclaredOps(extended),/invalid declared op/);
+  const hidden=[[1,1]];hidden[Symbol('hidden')]=true;
+  assert.throws(()=>encodeDeclaredOps(hidden),/ops quota/);
+});
+
+test('variadic entry containers reject non-enumerable cells without executing getters',()=>{
+  const hidden=[[1,1]];
+  Object.defineProperty(hidden,0,{value:hidden[0],enumerable:false,
+    writable:true,configurable:true});
+  assert.throws(()=>encodeDeclaredOps(hidden),/ops quota|invalid declared op/);
+  const tuple=[1,1];
+  Object.defineProperty(tuple,0,{value:1,enumerable:false,writable:true,configurable:true});
+  assert.throws(()=>encodeDeclaredOps([tuple]),/invalid declared op/);
+  const bytes=encodeDeclaredOps([[1,1]]);
+  assert.equal(evaluateCounterWire(bytes),1);
+});

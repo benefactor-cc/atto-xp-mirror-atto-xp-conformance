@@ -16,3 +16,19 @@ test('caps fixture size, refuses exotic/nonbyte inputs',()=>{
   assert.equal(verifyFixtureBytes(new Uint8Array(65537),correct).classification,'INVALID');
   assert.equal(verifyFixtureBytes({length:source.length},correct).classification,'INVALID');
 });
+
+test('fixture digest refuses proxies, accessors and subclasses without traps',()=>{
+  let traps=0;
+  const proxy=new Proxy(source,{get(){traps++;throw Error('get trap');},
+    getPrototypeOf(){traps++;throw Error('prototype trap');},
+    ownKeys(){traps++;throw Error('ownKeys trap');}});
+  assert.equal(verifyFixtureBytes(proxy,correct).classification,'INVALID');
+  class Bytes extends Uint8Array {}
+  assert.equal(verifyFixtureBytes(new Bytes(source),correct).classification,'INVALID');
+  let called=0;const shadow=Buffer.from(source);
+  Object.defineProperty(shadow,'byteLength',{enumerable:false,configurable:true,
+    get(){called++;return 1;}});
+  assert.equal(verifyFixtureBytes(shadow,correct).classification,'INVALID');
+  assert.equal(called,0);
+  assert.equal(traps,0);
+});

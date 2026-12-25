@@ -1,14 +1,23 @@
 /* Build-plan checker, not a build system, signature or provenance attestor. */
+import {types} from 'node:util';
 const h40=/^[a-f0-9]{40}$/, h64=/^[a-f0-9]{64}$/;
 function fail(why) { throw new TypeError(why); }
 function exact(x,keys) {
-  if(!x || typeof x!=='object' || Array.isArray(x) ||
+  // Caller-supplied proxies can run code inside getPrototypeOf, ownKeys, and
+  // getOwnPropertyDescriptor traps during what should be data-only validation.
+  // Deny them (including revoked proxies) before ANY reflective operation.
+  if(!x || typeof x!=='object' || types.isProxy(x) || Array.isArray(x) ||
      Object.getPrototypeOf(x)!==Object.prototype) fail('object required');
   const ds=Object.getOwnPropertyDescriptors(x);
-  if(Object.keys(ds).sort().join('|')!==[...keys].sort().join('|'))
+  // Compare actual own keys, not joined strings: symbols and delimiter-based
+  // key aliases are never part of the versioned manifest shape.
+  const names=Reflect.ownKeys(ds);
+  if(names.length!==keys.length ||
+     names.some(name=>typeof name!=='string' || !keys.includes(name)))
     fail('unknown/missing keys');
-  for(const d of Object.values(ds))
-    if(!Object.hasOwn(d,'value')) fail('accessor denied');
+  for(const name of names)
+    if(!Object.hasOwn(ds[name],'value') || !ds[name].enumerable)
+      fail('accessor or hidden field denied');
 }
 export function parseManifest(raw) {
   if(typeof raw!=='string' || !raw || Buffer.byteLength(raw,'utf8')>8192)

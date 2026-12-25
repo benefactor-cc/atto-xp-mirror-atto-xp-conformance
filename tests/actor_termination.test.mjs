@@ -152,3 +152,23 @@ test('principal and event proxies are rejected before reflective access',()=>{
   assert.equal(invoked,0);
   assert.deepEqual(m.snapshot(),{sealed:false,terminatedActors:0,closedScenes:0});
 });
+
+test('hidden principal fields and hostile constructor options are rejected',()=>{
+  const ref=new ActorTerminationReference();
+  const p={app:1,scene:2,actor:3};
+  Object.defineProperty(p,'actor',{value:3,enumerable:false});
+  assert.equal(ref.terminate(p),'INVALID');
+  assert.equal(ref.grant(p),'INVALID');
+  let called=0;
+  assert.throws(()=>new ActorTerminationReference({
+    get maxActors(){called++;return 8;}
+  }),/invalid bounded reference capacity/);
+  assert.equal(called,0);
+  assert.throws(()=>new ActorTerminationReference(new Proxy({},{
+    get(){called++;throw Error('trap');},
+    getOwnPropertyDescriptor(){called++;throw Error('trap');},
+    ownKeys(){called++;throw Error('trap');}
+  })),/invalid bounded reference capacity/);
+  assert.equal(called,0);
+  assert.equal(new ActorTerminationReference({maxActors:8}).grant({app:1,scene:2,actor:3}),'OK');
+});

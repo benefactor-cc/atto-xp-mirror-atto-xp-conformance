@@ -43,3 +43,22 @@ test('host authorization and lifecycle flags require explicit boolean data',()=>
     assert.equal(assessMobileIntent(intent,accessor),'INVALID',flag);
   }
 });
+
+test('reference denies proxies, host accessors and hidden or extra keys',()=>{
+  const {intent,host}=contract.fixture;
+  let traps=0;
+  const trap={get(){traps++;throw Error('get trap');},
+    getPrototypeOf(){traps++;throw Error('prototype trap');},
+    ownKeys(){traps++;throw Error('ownKeys trap');},
+    getOwnPropertyDescriptor(){traps++;throw Error('descriptor trap');}};
+  assert.equal(assessMobileIntent(new Proxy(intent,trap),host),'INVALID');
+  assert.equal(assessMobileIntent(intent,new Proxy(host,trap)),'INVALID');
+  assert.equal(traps,0);
+  let called=0;const accessor={...host};
+  Object.defineProperty(accessor,'app',{enumerable:true,get(){called++;return 1;}});
+  assert.equal(assessMobileIntent(intent,accessor),'INVALID');
+  assert.equal(called,0);
+  assert.equal(assessMobileIntent({...intent,[Symbol('hidden')]:1},host),'INVALID');
+  assert.equal(assessMobileIntent(intent,{...host,extra:true}),'INVALID');
+  assert.equal(assessMobileIntent(intent,{...host,app:'1'}),'INVALID');
+});

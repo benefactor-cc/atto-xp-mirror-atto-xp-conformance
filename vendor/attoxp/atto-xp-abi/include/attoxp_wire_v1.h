@@ -80,6 +80,7 @@ void axp_wire_cursor_init(axp_wire_cursor *cursor, const uint8_t *data, size_t s
 int axp_wire_next(axp_wire_cursor *cursor, axp_wire_op *op);
 
 /* Validates a complete batch against `before` and writes the result to `after`.
+ * Rejects any overlap of the output tree with the input tree or wire bytes.
  * Never mutates `before`; `after` is only meaningful on AXP_UI_OK. */
 axp_ui_result axp_wire_validate(const axp_wire_tree *before,
                                 const uint8_t *data, size_t size,

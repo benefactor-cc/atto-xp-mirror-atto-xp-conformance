@@ -96,3 +96,12 @@ test('duplicate steps and non-enumerable identity fields are rejected',()=>{
   Object.defineProperty(again.observed,'head',{value:head,enumerable:false});
   assert.equal(checkObservedEvidence(again.receipt,again.observed).classification,'INVALID');
 });
+
+test('hidden symbol keys on observations and step arrays are rejected',()=>{
+  const a=fixture();
+  a.observed[Symbol('hidden')]=true;
+  assert.equal(checkObservedEvidence(a.receipt,a.observed).classification,'INVALID');
+  const b=fixture();
+  b.observed.steps[Symbol('hidden')]=true;
+  assert.equal(checkObservedEvidence(b.receipt,b.observed).classification,'INVALID');
+});

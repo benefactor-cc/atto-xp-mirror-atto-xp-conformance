@@ -254,3 +254,15 @@ test('mutable mock API metadata cannot rewrite a previously verified run',async(
   assert.equal(assessment.classification,'REVIEW_REQUIRED');
   assert.equal(f.calls.length,3);
 });
+
+test('provenance proxies and hidden symbol keys are rejected without traps',()=>{
+  const f=fixture();
+  let traps=0;
+  const trap={get(){traps++;throw Error('get trap');},
+    getPrototypeOf(){traps++;throw Error('prototype trap');},
+    ownKeys(){traps++;throw Error('ownKeys trap');}};
+  assert.equal(assessSourceProvenance(new Proxy(f.provenance,trap)).classification,'INVALID');
+  const hidden={...f.provenance,[Symbol('hidden')]:true};
+  assert.equal(assessSourceProvenance(hidden).classification,'INVALID');
+  assert.equal(traps,0);
+});
